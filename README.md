@@ -70,7 +70,8 @@ approval. `status.summary` remains readable for rolling upgrades and old records
 Enable it by setting `openai.enabled=true` and providing an API key Secret
 (`openai.secretName`, default `sudo-service-openai`, key `api-key`). Point
 `openai.baseURL` at any OpenAI-compatible endpoint to switch providers/models;
-it defaults to the public OpenAI API with model `gpt-5.4-mini`.
+it defaults to the public OpenAI API with model `gpt-6.1-terra` at `low`
+reasoning effort.
 
 The controller reads these env vars directly (the chart wires them from the
 values above):
@@ -79,7 +80,8 @@ values above):
 |---|---|---|
 | `OPENAI_API_KEY` | _(unset)_ | API key. **Unset disables the feature.** |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL (no `/chat/completions` suffix). |
-| `OPENAI_MODEL` | `gpt-5.4-mini` | Model id served by the base URL. |
+| `OPENAI_MODEL` | `gpt-6.1-terra` | Model id served by the base URL. |
+| `OPENAI_REASONING_EFFORT` | `low` | Reasoning effort for reasoning-capable models (`none`, `low`, `medium`, `high`, `xhigh`, `max`). Set empty (`""`) to omit the field for non-reasoning OpenAI-compatible endpoints. |
 
 ### Command validation
 

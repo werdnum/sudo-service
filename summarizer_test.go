@@ -28,6 +28,12 @@ func TestNewSummarizerDefaults(t *testing.T) {
 	if s.Model != DefaultOpenAIModel {
 		t.Errorf("Model = %q, want default %q", s.Model, DefaultOpenAIModel)
 	}
+	if s.Model != "gpt-6.1-terra" {
+		t.Errorf("DefaultOpenAIModel = %q, want gpt-6.1-terra", s.Model)
+	}
+	if s.ReasoningEffort != DefaultOpenAIReasoningEffort {
+		t.Errorf("ReasoningEffort = %q, want default %q", s.ReasoningEffort, DefaultOpenAIReasoningEffort)
+	}
 	// Trailing slash on the base URL must be trimmed so request paths are clean.
 	if got := NewSummarizer("sk-test", "https://example.test/v1/", "m").BaseURL; got != "https://example.test/v1" {
 		t.Errorf("trailing slash not trimmed: got %q", got)
@@ -70,8 +76,11 @@ func TestSummarizeRequestAndResponse(t *testing.T) {
 	if gotRawBody["model"] != "test-model" {
 		t.Errorf("model = %q, want test-model", gotRawBody["model"])
 	}
-	if gotRawBody["max_completion_tokens"] != float64(160) {
-		t.Errorf("max_completion_tokens = %v, want 160", gotRawBody["max_completion_tokens"])
+	if gotRawBody["max_completion_tokens"] != float64(defaultMaxCompletionTokens) {
+		t.Errorf("max_completion_tokens = %v, want %d", gotRawBody["max_completion_tokens"], defaultMaxCompletionTokens)
+	}
+	if gotRawBody["reasoning_effort"] != DefaultOpenAIReasoningEffort {
+		t.Errorf("reasoning_effort = %v, want %q", gotRawBody["reasoning_effort"], DefaultOpenAIReasoningEffort)
 	}
 	if _, ok := gotRawBody["max_tokens"]; ok {
 		t.Fatal("request must not send legacy max_tokens")
@@ -163,5 +172,39 @@ func TestSummarizeEmptyChoices(t *testing.T) {
 	s := NewSummarizer("sk", srv.URL+"/v1", "m")
 	if _, err := s.Summarize(context.Background(), "echo hi", "img", "", ""); err == nil {
 		t.Fatal("expected error when no choices returned, got nil")
+	}
+}
+
+func TestSummarizeOmitsReasoningEffortWhenEmpty(t *testing.T) {
+	var gotRawBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &gotRawBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"{\"request\":\"list Pods.\",\"effects\":[\"READ_ONLY\"]}"}}]}`)
+	}))
+	defer srv.Close()
+
+	s := NewSummarizer("sk", srv.URL+"/v1", "compat-model")
+	s.ReasoningEffort = ""
+	if _, err := s.Summarize(context.Background(), "kubectl get pods", "alpine/k8s:1.37.2", "check", ""); err != nil {
+		t.Fatalf("Summarize() error = %v", err)
+	}
+	if _, ok := gotRawBody["reasoning_effort"]; ok {
+		t.Fatalf("expected reasoning_effort to be omitted when empty, got %v", gotRawBody["reasoning_effort"])
+	}
+}
+
+func TestSummarizeEmptyContentReportsFinishReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":""}}]}`)
+	}))
+	defer srv.Close()
+
+	s := NewSummarizer("sk", srv.URL+"/v1", "gpt-6.1-terra")
+	_, err := s.Summarize(context.Background(), "echo hi", "img", "", "")
+	if err == nil || !strings.Contains(err.Error(), "length") {
+		t.Fatalf("expected error mentioning finish_reason length, got %v", err)
 	}
 }

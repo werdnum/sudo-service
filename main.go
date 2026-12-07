@@ -49,9 +49,10 @@ type Config struct {
 	PlaybookConfigPath    string // path to typed playbook auto-approval YAML
 
 	// Optional AI permission-assessment feature. Enabled only when OpenAIAPIKey is set.
-	OpenAIAPIKey  string // OPENAI_API_KEY; empty disables the feature
-	OpenAIBaseURL string // OPENAI_BASE_URL; defaults to the OpenAI public API
-	OpenAIModel   string // OPENAI_MODEL; defaults to DefaultOpenAIModel
+	OpenAIAPIKey          string // OPENAI_API_KEY; empty disables the feature
+	OpenAIBaseURL         string // OPENAI_BASE_URL; defaults to the OpenAI public API
+	OpenAIModel           string // OPENAI_MODEL; defaults to DefaultOpenAIModel
+	OpenAIReasoningEffort string // OPENAI_REASONING_EFFORT; defaults to DefaultOpenAIReasoningEffort, empty omits it
 }
 
 func loadConfig() (*Config, error) {
@@ -71,6 +72,7 @@ func loadConfig() (*Config, error) {
 		OpenAIAPIKey:          os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:         getenv("OPENAI_BASE_URL", DefaultOpenAIBaseURL),
 		OpenAIModel:           getenv("OPENAI_MODEL", DefaultOpenAIModel),
+		OpenAIReasoningEffort: getenvAllowEmpty("OPENAI_REASONING_EFFORT", DefaultOpenAIReasoningEffort),
 	}
 	if cfg.PushoverToken == "" || cfg.PushoverUserKey == "" {
 		return nil, fmt.Errorf("PUSHOVER_TOKEN and PUSHOVER_USER_KEY are required")
@@ -83,6 +85,13 @@ func loadConfig() (*Config, error) {
 
 func getenv(k, def string) string {
 	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func getenvAllowEmpty(k, def string) string {
+	if v, ok := os.LookupEnv(k); ok {
 		return v
 	}
 	return def
@@ -147,7 +156,8 @@ func main() {
 	// Optional: AI command summaries. nil when OPENAI_API_KEY is unset.
 	summarizer := NewSummarizer(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL, cfg.OpenAIModel)
 	if summarizer != nil {
-		logger.Info("AI permission assessments enabled", "baseURL", cfg.OpenAIBaseURL, "model", cfg.OpenAIModel)
+		summarizer.ReasoningEffort = cfg.OpenAIReasoningEffort
+		logger.Info("AI permission assessments enabled", "baseURL", cfg.OpenAIBaseURL, "model", cfg.OpenAIModel, "reasoningEffort", cfg.OpenAIReasoningEffort)
 	}
 
 	broadcaster := NewBroadcaster()
