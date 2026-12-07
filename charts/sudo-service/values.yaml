@@ -56,7 +56,11 @@ openai:
   # OpenAI-compatible API base URL (no trailing /chat/completions).
   baseURL: https://api.openai.com/v1
   # Model id served by baseURL.
-  model: gpt-5.4-mini
+  model: gpt-6.1-terra
+  # Reasoning effort for reasoning-capable models ("none", "low", "medium",
+  # "high", "xhigh", "max"). Set to "" to omit the field for non-reasoning
+  # OpenAI-compatible gateways.
+  reasoningEffort: low
   # Secret holding the API key. NOT created by this chart (managed out-of-band,
   # e.g. as a SealedSecret); only referenced by name.
   secretName: sudo-service-openai

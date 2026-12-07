@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	DefaultOpenAIBaseURL = "https://api.openai.com/v1"
-	DefaultOpenAIModel   = "gpt-5.4-mini"
+	DefaultOpenAIBaseURL         = "https://api.openai.com/v1"
+	DefaultOpenAIModel           = "gpt-6.1-terra"
+	DefaultOpenAIReasoningEffort = "low"
+	defaultMaxCompletionTokens   = 2048
 
 	PermissionAssessmentSchemaVersion = "v1"
 	PermissionAssessmentPromptVersion = "2026-07-24"
@@ -110,11 +112,12 @@ type permissionModelResponse struct {
 // optional; callers must treat a nil Summarizer and every generation error as
 // an absent review aid, never as a reason approval is unavailable.
 type Summarizer struct {
-	APIKey  string
-	BaseURL string
-	Model   string
-	HTTP    *http.Client
-	Client  openai.Client
+	APIKey          string
+	BaseURL         string
+	Model           string
+	ReasoningEffort string
+	HTTP            *http.Client
+	Client          openai.Client
 }
 
 func NewSummarizer(apiKey, baseURL, model string) *Summarizer {
@@ -130,7 +133,7 @@ func NewSummarizer(apiKey, baseURL, model string) *Summarizer {
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	baseURL = strings.TrimRight(baseURL, "/")
 	return &Summarizer{
-		APIKey: apiKey, BaseURL: baseURL, Model: model, HTTP: httpClient,
+		APIKey: apiKey, BaseURL: baseURL, Model: model, ReasoningEffort: DefaultOpenAIReasoningEffort, HTTP: httpClient,
 		Client: openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseURL), option.WithHTTPClient(httpClient)),
 	}
 }
@@ -147,9 +150,9 @@ func (s *Summarizer) Summarize(ctx context.Context, command, image, reason, extr
 		image, reason, executionContext, command,
 	)
 
-	resp, err := s.Client.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
+	params := openai.ChatCompletionNewParams{
 		Model:               shared.ChatModel(s.Model),
-		MaxCompletionTokens: param.NewOpt[int64](160),
+		MaxCompletionTokens: param.NewOpt[int64](defaultMaxCompletionTokens),
 		Messages: []openai.ChatCompletionMessageParamUnion{
 			openai.SystemMessage(permissionSystemPrompt),
 			openai.UserMessage(userContent),
@@ -161,15 +164,24 @@ func (s *Summarizer) Summarize(ctx context.Context, command, image, reason, extr
 				},
 			},
 		},
-	})
+	}
+	if effort := strings.TrimSpace(s.ReasoningEffort); effort != "" {
+		params.ReasoningEffort = shared.ReasoningEffort(effort)
+	}
+
+	resp, err := s.Client.Chat.Completions.New(ctx, params)
 	if err != nil {
 		return nil, err
 	}
 	if len(resp.Choices) == 0 {
 		return nil, fmt.Errorf("summarizer returned no choices")
 	}
+	content := strings.TrimSpace(resp.Choices[0].Message.Content)
+	if content == "" {
+		return nil, fmt.Errorf("summarizer returned empty content (finish_reason=%q)", resp.Choices[0].FinishReason)
+	}
 	var result permissionModelResponse
-	if err := json.Unmarshal([]byte(resp.Choices[0].Message.Content), &result); err != nil {
+	if err := json.Unmarshal([]byte(content), &result); err != nil {
 		return nil, fmt.Errorf("decode structured permission assessment: %w", err)
 	}
 	if err := validatePermissionResponse(&result); err != nil {

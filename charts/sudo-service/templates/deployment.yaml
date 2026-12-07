@@ -87,6 +87,8 @@ spec:
               value: {{ .Values.openai.baseURL | quote }}
             - name: OPENAI_MODEL
               value: {{ .Values.openai.model | quote }}
+            - name: OPENAI_REASONING_EFFORT
+              value: {{ .Values.openai.reasoningEffort | default "" | quote }}
             - name: OPENAI_API_KEY
               valueFrom:
                 secretKeyRef:
