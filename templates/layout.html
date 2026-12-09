@@ -128,7 +128,7 @@
 {{define "footer"}}
         </main>
         <footer class="footer">
-            Sudo Service &bull; Signed in as {{.User}} ({{.UserEmail}})
+            Sudo Service{{if .User}} &bull; Signed in as {{.User}}{{if .UserEmail}} ({{.UserEmail}}){{end}}{{end}}
         </footer>
     </div>
 </body>
