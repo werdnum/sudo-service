@@ -273,3 +273,93 @@ func TestAdminResubmitDuplicateLinksActiveRequest(t *testing.T) {
 		t.Fatalf("unrelated pending request became lineage successor: %s", current.Status.SupersededByUID)
 	}
 }
+
+func TestHumanUIErrorsRenderHTMLWithHomeLink(t *testing.T) {
+	sr := pendingApprovalRequest()
+	a, _, claims := approvalTestServer(t, sr)
+
+	t.Run("unknown path returns 404 HTML with home link", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/does-not-exist", nil)
+		rw := httptest.NewRecorder()
+		a.indexHandler(rw, req)
+		if rw.Code != http.StatusNotFound {
+			t.Fatalf("status=%d, want 404", rw.Code)
+		}
+		if ct := rw.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("Content-Type=%q, want text/html", ct)
+		}
+		body := rw.Body.String()
+		if !strings.Contains(body, `href="/"`) || !strings.Contains(body, "Page not found") {
+			t.Fatalf("body missing home link or title: %s", body)
+		}
+		if strings.Contains(body, "Signed in as  ()") {
+			t.Fatalf("footer rendered empty user placeholder: %s", body)
+		}
+	})
+
+	t.Run("approve without id returns 400 HTML with home link", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/approve", nil)
+		rw := httptest.NewRecorder()
+		a.renderApprovePage(rw, req, claims)
+		if rw.Code != http.StatusBadRequest {
+			t.Fatalf("status=%d, want 400", rw.Code)
+		}
+		if ct := rw.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("Content-Type=%q, want text/html", ct)
+		}
+		body := rw.Body.String()
+		if !strings.Contains(body, `href="/"`) || !strings.Contains(body, "Back to home") {
+			t.Fatalf("body missing home link: %s", body)
+		}
+	})
+
+	t.Run("approve for missing request renders error banner with home link", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/approve?id=missing-uid", nil)
+		rw := httptest.NewRecorder()
+		a.renderApprovePage(rw, req, claims)
+		body := rw.Body.String()
+		if !strings.Contains(body, `href="/"`) || !strings.Contains(body, "Back to home") {
+			t.Fatalf("approve error banner missing home link: %s", body)
+		}
+	})
+
+	t.Run("GET /deny and GET /resubmit return 405 HTML with home link", func(t *testing.T) {
+		for _, tc := range []struct {
+			path    string
+			handler http.HandlerFunc
+		}{
+			{"/deny", a.denyHandler},
+			{"/resubmit", a.resubmitHandler},
+		} {
+			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			rw := httptest.NewRecorder()
+			tc.handler(rw, req)
+			if rw.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s status=%d, want 405", tc.path, rw.Code)
+			}
+			if ct := rw.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+				t.Fatalf("%s Content-Type=%q, want text/html", tc.path, ct)
+			}
+			if !strings.Contains(rw.Body.String(), `href="/"`) {
+				t.Fatalf("%s body missing home link: %s", tc.path, rw.Body.String())
+			}
+		}
+	})
+
+	t.Run("CSRF error renders 403 HTML with home link", func(t *testing.T) {
+		form := url.Values{"id": {string(sr.UID)}}
+		req := httptest.NewRequest(http.MethodPost, "/approve", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rw := httptest.NewRecorder()
+		a.handleApprovePost(rw, req, claims)
+		if rw.Code != http.StatusForbidden {
+			t.Fatalf("status=%d, want 403", rw.Code)
+		}
+		if ct := rw.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("Content-Type=%q, want text/html", ct)
+		}
+		if !strings.Contains(rw.Body.String(), `href="/"`) {
+			t.Fatalf("body missing home link: %s", rw.Body.String())
+		}
+	})
+}

@@ -446,24 +446,53 @@ type indexView struct {
 	History   []SudoRequest
 }
 
+func (a *APIServer) renderErrorPage(w http.ResponseWriter, status int, title, message string, claims *HumanClaims) {
+	view := resultView{
+		Title:   title,
+		Message: message,
+		Variant: "error",
+	}
+	if claims != nil {
+		view.User = claims.PreferredUsername
+		view.UserEmail = claims.Email
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if a.Templates != nil {
+		_ = a.Templates.ExecuteTemplate(w, "result.html", view)
+		return
+	}
+	_, _ = fmt.Fprintf(
+		w,
+		"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>%s</title><body><h1>%s</h1><p>%s</p><p><a href=\"/\">Back to home</a></p></body></html>",
+		template.HTMLEscapeString(title),
+		template.HTMLEscapeString(title),
+		template.HTMLEscapeString(message),
+	)
+}
+
 func (a *APIServer) indexHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
-		http.NotFound(w, r)
+		a.renderErrorPage(w, http.StatusNotFound, "Page not found", "There is no page at that address.", nil)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		a.renderErrorPage(w, http.StatusMethodNotAllowed, "Method not allowed", "Open the Sudo Service dashboard using your browser.", nil)
 		return
 	}
 	claims, err := a.authenticateHuman(r)
 	if err != nil {
-		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
+		a.renderErrorPage(w, http.StatusUnauthorized, "Authentication required", "Sign in to access Sudo Service: "+err.Error(), nil)
 		return
 	}
 	if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, fmt.Sprintf("forbidden: requires group %q", a.Config.AdminGroup), http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", fmt.Sprintf("Requires membership in group %q.", a.Config.AdminGroup), claims)
 		return
 	}
 
 	var list SudoRequestList
 	if err := a.Client.List(r.Context(), &list, client.InNamespace(a.controllerNamespace())); err != nil {
-		http.Error(w, "list requests: "+err.Error(), http.StatusInternalServerError)
+		a.renderErrorPage(w, http.StatusInternalServerError, "Unable to load requests", "Could not list requests: "+err.Error(), claims)
 		return
 	}
 
@@ -538,11 +567,11 @@ type resultView struct {
 func (a *APIServer) approveHandler(w http.ResponseWriter, r *http.Request) {
 	claims, err := a.authenticateHuman(r)
 	if err != nil {
-		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
+		a.renderErrorPage(w, http.StatusUnauthorized, "Authentication required", "Sign in to access Sudo Service: "+err.Error(), nil)
 		return
 	}
 	if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, fmt.Sprintf("forbidden: requires group %q", a.Config.AdminGroup), http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", fmt.Sprintf("Requires membership in group %q.", a.Config.AdminGroup), claims)
 		return
 	}
 
@@ -552,7 +581,7 @@ func (a *APIServer) approveHandler(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		a.handleApprovePost(w, r, claims)
 	default:
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		a.renderErrorPage(w, http.StatusMethodNotAllowed, "Method not allowed", "Open a request from the home page to review or approve it.", claims)
 	}
 }
 
@@ -560,7 +589,7 @@ func (a *APIServer) renderApprovePage(w http.ResponseWriter, r *http.Request, cl
 	id := r.URL.Query().Get("id")
 	token := r.URL.Query().Get("t")
 	if id == "" {
-		http.Error(w, "missing id", http.StatusBadRequest)
+		a.renderErrorPage(w, http.StatusBadRequest, "No request specified", "Choose a request from the home page to review it.", claims)
 		return
 	}
 
@@ -577,7 +606,7 @@ func (a *APIServer) renderApprovePage(w http.ResponseWriter, r *http.Request, cl
 	} else if claims.IsInGroup(a.Config.AdminGroup) {
 		sr, err = a.findByUID(r.Context(), types.UID(id))
 	} else {
-		http.Error(w, "missing token or not an admin", http.StatusUnauthorized)
+		a.renderErrorPage(w, http.StatusUnauthorized, "Authentication required", "An approval token or administrator membership is required.", claims)
 		return
 	}
 
@@ -632,12 +661,12 @@ func (a *APIServer) renderApprovePage(w http.ResponseWriter, r *http.Request, cl
 
 func (a *APIServer) resubmitHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		a.renderErrorPage(w, http.StatusMethodNotAllowed, "Page cannot be opened directly", "Open a past request from the home page to resubmit it.", nil)
 		return
 	}
 	claims, err := a.authenticateHuman(r)
 	if err != nil {
-		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
+		a.renderErrorPage(w, http.StatusUnauthorized, "Authentication required", "Sign in to access Sudo Service: "+err.Error(), nil)
 		return
 	}
 	a.resubmitHandlerWithClaims(w, r, claims)
@@ -645,20 +674,20 @@ func (a *APIServer) resubmitHandler(w http.ResponseWriter, r *http.Request) {
 
 func (a *APIServer) resubmitHandlerWithClaims(w http.ResponseWriter, r *http.Request, claims *HumanClaims) {
 	if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", fmt.Sprintf("Requires membership in group %q.", a.Config.AdminGroup), claims)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		a.renderErrorPage(w, http.StatusBadRequest, "Invalid form submission", "Reload the page and try again.", claims)
 		return
 	}
 	if err := validateCSRF(r); err != nil {
-		http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Form session expired", "Reload the request and try again ("+err.Error()+").", claims)
 		return
 	}
 	source, err := a.findByUID(r.Context(), types.UID(r.Form.Get("id")))
 	if err != nil {
-		http.Error(w, "source: "+err.Error(), http.StatusNotFound)
+		a.renderErrorPage(w, http.StatusNotFound, "Request not found", "Could not find the source request: "+err.Error(), claims)
 		return
 	}
 	actor := claims.PreferredUsername
@@ -681,7 +710,7 @@ func (a *APIServer) resubmitHandlerWithClaims(w http.ResponseWriter, r *http.Req
 			})
 			return
 		}
-		http.Error(w, "resubmit: "+retryErr.Error(), http.StatusConflict)
+		a.renderErrorPage(w, http.StatusConflict, "Could not resubmit request", retryErr.Error(), claims)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -694,25 +723,25 @@ func (a *APIServer) resubmitHandlerWithClaims(w http.ResponseWriter, r *http.Req
 
 func (a *APIServer) handleApprovePost(w http.ResponseWriter, r *http.Request, claims *HumanClaims) {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		a.renderErrorPage(w, http.StatusBadRequest, "Invalid form submission", "Reload the page and try again.", claims)
 		return
 	}
 	id := r.Form.Get("id")
 	token := r.Form.Get("t")
 	if err := validateCSRF(r); err != nil {
-		http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Form session expired", "Reload the request and try again ("+err.Error()+").", claims)
 		return
 	}
 
 	if token != "" {
 		if _, err := a.Reconciler.VerifyApprovalToken(r.Context(), types.UID(id), token); err != nil {
 			if !errors.Is(err, errApprovalTokenExpired) || !claims.IsInGroup(a.Config.AdminGroup) {
-				http.Error(w, "approval token check failed: "+err.Error(), http.StatusBadRequest)
+				a.renderErrorPage(w, http.StatusBadRequest, "Approval link invalid", "Approval token check failed: "+err.Error(), claims)
 				return
 			}
 		}
 	} else if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, "forbidden: admin required for token-less approval", http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", "Administrator membership is required for token-less approval.", claims)
 		return
 	}
 
@@ -721,7 +750,7 @@ func (a *APIServer) handleApprovePost(w http.ResponseWriter, r *http.Request, cl
 		approvedBy = claims.Subject
 	}
 	if err := a.Reconciler.Approve(r.Context(), types.UID(id), approvedBy); err != nil {
-		http.Error(w, "approve: "+err.Error(), http.StatusInternalServerError)
+		a.renderErrorPage(w, http.StatusInternalServerError, "Could not approve request", err.Error(), claims)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -737,16 +766,16 @@ func (a *APIServer) handleApprovePost(w http.ResponseWriter, r *http.Request, cl
 
 func (a *APIServer) denyHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		a.renderErrorPage(w, http.StatusMethodNotAllowed, "Page cannot be opened directly", "Open a pending request from the home page to deny it.", nil)
 		return
 	}
 	claims, err := a.authenticateHuman(r)
 	if err != nil {
-		http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
+		a.renderErrorPage(w, http.StatusUnauthorized, "Authentication required", "Sign in to access Sudo Service: "+err.Error(), nil)
 		return
 	}
 	if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", fmt.Sprintf("Requires membership in group %q.", a.Config.AdminGroup), claims)
 		return
 	}
 	a.denyHandlerWithClaims(w, r, claims)
@@ -754,26 +783,26 @@ func (a *APIServer) denyHandler(w http.ResponseWriter, r *http.Request) {
 
 func (a *APIServer) denyHandlerWithClaims(w http.ResponseWriter, r *http.Request, claims *HumanClaims) {
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		a.renderErrorPage(w, http.StatusBadRequest, "Invalid form submission", "Reload the page and try again.", claims)
 		return
 	}
 	id := r.Form.Get("id")
 	token := r.Form.Get("t")
 	reason := r.Form.Get("reason")
 	if err := validateCSRF(r); err != nil {
-		http.Error(w, "forbidden: "+err.Error(), http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Form session expired", "Reload the request and try again ("+err.Error()+").", claims)
 		return
 	}
 
 	if token != "" {
 		if _, err := a.Reconciler.VerifyApprovalToken(r.Context(), types.UID(id), token); err != nil {
 			if !errors.Is(err, errApprovalTokenExpired) || !claims.IsInGroup(a.Config.AdminGroup) {
-				http.Error(w, "approval token check failed: "+err.Error(), http.StatusBadRequest)
+				a.renderErrorPage(w, http.StatusBadRequest, "Approval link invalid", "Approval token check failed: "+err.Error(), claims)
 				return
 			}
 		}
 	} else if !claims.IsInGroup(a.Config.AdminGroup) {
-		http.Error(w, "forbidden: admin required for token-less denial", http.StatusForbidden)
+		a.renderErrorPage(w, http.StatusForbidden, "Access denied", "Administrator membership is required for token-less denial.", claims)
 		return
 	}
 
@@ -782,7 +811,7 @@ func (a *APIServer) denyHandlerWithClaims(w http.ResponseWriter, r *http.Request
 		deniedBy = claims.Subject
 	}
 	if err := a.Reconciler.Deny(r.Context(), types.UID(id), deniedBy, reason); err != nil {
-		http.Error(w, "deny: "+err.Error(), http.StatusInternalServerError)
+		a.renderErrorPage(w, http.StatusInternalServerError, "Could not deny request", err.Error(), claims)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
