@@ -9,7 +9,7 @@ type: application
 # Chart version is bumped on chart changes; appVersion tracks the container
 # image and is rewritten by .github/workflows/build.yaml on each push to main.
 version: 0.1.1
-appVersion: "20261225_202343-9687b4b"
+appVersion: "20261225_215142-b45e70d"
 keywords:
   - sudo
   - kubernetes

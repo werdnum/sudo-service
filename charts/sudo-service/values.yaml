@@ -19,7 +19,7 @@ namespace: sudo-service
 image:
   repository: ghcr.io/werdnum/sudo-service
   # Either a digest (preferred, set by CI) or a tag. Digest wins if both set.
-  digest: "sha256:b0d656f4dcc18874659e4ac856a76427efcc8b1c52a880901123de033ee118b7"
+  digest: "sha256:f8193c86d17bca37efe90f99562fec61c7848f0bfdbb8364cb757c725ee06a0d"
   tag: ""
   pullPolicy: IfNotPresent
 # imagePullSecrets are mirrored into the namespace out-of-band (e.g. by the
